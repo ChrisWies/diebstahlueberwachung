@@ -3,5 +3,6 @@ uvicorn[standard]>=0.30.0
 opencv-python>=4.10.0
 mediapipe>=0.10.14
 ultralytics>=8.3.0
+onnxruntime>=1.18.0
 numpy>=1.26.0
 python-multipart>=0.0.9

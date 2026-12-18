@@ -17,19 +17,30 @@ from mediapipe.tasks.python.core import base_options
 from ultralytics import YOLO
 
 from app.config import DetectorConfig
+from app.face_analysis import FaceAnalyzer
 
 HAND_MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/"
     "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
 )
 
-# 21 MediaPipe Hand connections for drawing without mp.solutions
+# 21 MediaPipe Hand connections
 HAND_CONNECTIONS = [
     (0, 1), (1, 2), (2, 3), (3, 4),
     (0, 5), (5, 6), (6, 7), (7, 8),
     (5, 9), (9, 10), (10, 11), (11, 12),
     (9, 13), (13, 14), (14, 15), (15, 16),
     (13, 17), (0, 17), (17, 18), (18, 19), (19, 20),
+]
+
+# 17 COCO Pose connections (Koerper, Arme, Beine, Kopf)
+POSE_CONNECTIONS = [
+    (0, 1), (0, 2), (1, 3), (2, 4),          # Kopf
+    (5, 6), (5, 11), (6, 12), (11, 12),      # Torso / Schultern / Huefte
+    (5, 7), (7, 9),                          # Linker Arm
+    (6, 8), (8, 10),                         # Rechter Arm
+    (11, 13), (13, 15),                      # Linkes Bein
+    (12, 14), (14, 16),                      # Rechtes Bein
 ]
 
 
@@ -47,17 +58,13 @@ def compute_grab_score(landmarks: List[Any]) -> float:
     middle_mcp = pts[9]
     palm_size = max(_dist2d(wrist, middle_mcp), 1e-4)
 
-    # Pinch-Abstand: Daumenspitze (4) zu Zeige- (8) und Mittelfingerspitze (12)
     pinch_index = _dist2d(pts[4], pts[8]) / palm_size
     pinch_middle = _dist2d(pts[4], pts[12]) / palm_size
     min_pinch = min(pinch_index, pinch_middle)
-    # Je kleiner der Abstand, desto hoeher der Pinch-Score
     pinch_score = max(0.0, min(1.0, 1.0 - (min_pinch - 0.20) / 0.90))
 
-    # Finger-Kruemmung: Abstand Fingerspitzen (8, 12, 16, 20) zum Handgelenk (0)
     tip_ratios = [_dist2d(pts[idx], wrist) / palm_size for idx in (8, 12, 16, 20)]
     avg_tip_ratio = sum(tip_ratios) / len(tip_ratios)
-    # Offene Hand ~ 1.7 - 2.1, geschlossene Hand ~ 0.7 - 1.1
     curl_score = max(0.0, min(1.0, 1.0 - (avg_tip_ratio - 0.85) / 1.05))
 
     return round(0.55 * pinch_score + 0.45 * curl_score, 3)
@@ -76,11 +83,11 @@ class TheftDetector:
 
         self._latest_jpeg: Optional[bytes] = None
         self._cap: Optional[cv2.VideoCapture] = None
-        self._active_source: str = config.camera_source
         self._source_dirty = False
 
         # Live-Status
         self._person_count = 0
+        self._persons_info: List[Dict[str, Any]] = []
         self._hands_detected = 0
         self._in_zone = False
         self._grab_score = 0.0
@@ -93,13 +100,16 @@ class TheftDetector:
         self._camera_status = "Startet..."
         self._recent_alerts: List[Dict[str, Any]] = []
 
-        self._yolo: Optional[YOLO] = None
+        self._yolo_pose: Optional[YOLO] = None
         self._hand_landmarker: Optional[vision.HandLandmarker] = None
+        self._face_analyzer = FaceAnalyzer(self.models_dir)
+        self._frame_idx = 0
+        self._cached_faces: List[Dict[str, Any]] = []
 
     def _ensure_models(self) -> None:
-        if self._yolo is None:
-            yolo_path = self.models_dir / "yolo11n.pt"
-            self._yolo = YOLO(str(yolo_path))
+        if self._yolo_pose is None:
+            pose_path = self.models_dir / "yolo11n-pose.pt"
+            self._yolo_pose = YOLO(str(pose_path))
 
         if self._hand_landmarker is None:
             hand_path = self.models_dir / "hand_landmarker.task"
@@ -113,6 +123,8 @@ class TheftDetector:
                 min_tracking_confidence=0.45,
             )
             self._hand_landmarker = vision.HandLandmarker.create_from_options(options)
+
+        self._face_analyzer.ensure_loaded()
 
     def start(self) -> None:
         if self._running:
@@ -131,6 +143,7 @@ class TheftDetector:
         if self._hand_landmarker is not None:
             self._hand_landmarker.close()
             self._hand_landmarker = None
+        self._face_analyzer.close()
 
     def update_config(
         self,
@@ -159,6 +172,7 @@ class TheftDetector:
         with self._lock:
             return {
                 "person_count": self._person_count,
+                "persons": list(self._persons_info),
                 "hands_detected": self._hands_detected,
                 "in_zone": self._in_zone,
                 "grab_score": self._grab_score,
@@ -232,7 +246,6 @@ class TheftDetector:
             (100, 200, 255),
             2,
         )
-        # Animierte Test-Silhouette
         cx = int(320 + 90 * math.sin(tick * 1.1))
         cv2.rectangle(frame, (cx - 55, 120), (cx + 55, 430), (50, 75, 110), -1)
         cv2.circle(frame, (cx, 95), 28, (60, 90, 130), -1)
@@ -247,8 +260,26 @@ class TheftDetector:
         )
         return frame
 
+    @staticmethod
+    def _draw_pose_skeleton(frame: np.ndarray, kpts_xy: np.ndarray, kpts_conf: np.ndarray) -> None:
+        # Linien (Arme, Torso, Beine, Kopf)
+        for a, b in POSE_CONNECTIONS:
+            if kpts_conf[a] >= 0.35 and kpts_conf[b] >= 0.35:
+                pt1 = (int(kpts_xy[a][0]), int(kpts_xy[a][1]))
+                pt2 = (int(kpts_xy[b][0]), int(kpts_xy[b][1]))
+                if pt1 != (0, 0) and pt2 != (0, 0):
+                    cv2.line(frame, pt1, pt2, (235, 210, 40), 2)
+        # Gelenkpunkte
+        for idx in range(len(kpts_xy)):
+            if kpts_conf[idx] >= 0.35:
+                pt = (int(kpts_xy[idx][0]), int(kpts_xy[idx][1]))
+                if pt != (0, 0):
+                    cv2.circle(frame, pt, 4, (140, 255, 100), -1)
+                    cv2.circle(frame, pt, 4, (20, 80, 40), 1)
+
     def process_frame(self, frame: np.ndarray, dt: float) -> np.ndarray:
         self._ensure_models()
+        self._frame_idx += 1
         h, w = frame.shape[:2]
 
         with self._lock:
@@ -258,32 +289,96 @@ class TheftDetector:
             person_conf = self.config.person_confidence
             cooldown = self.config.alarm_cooldown_seconds
 
-        # 1. Personenerkennung (YOLO) -> Gruener Rahmen
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+        # 1. Gesichtserkennung + Emotion + Alter (alle 3 Frames fuer fluessige FPS)
+        if self._frame_idx % 3 == 1:
+            self._cached_faces = self._face_analyzer.analyze_faces(frame, rgb)
+        faces = self._cached_faces
+
+        # 2. Personenerkennung + Koerper-/Arm-Skelett (YOLO11n-pose)
         person_count = 0
-        results = self._yolo.predict(
+        persons_info: List[Dict[str, Any]] = []
+        results = self._yolo_pose.predict(
             frame, classes=[0], conf=person_conf, verbose=False
         )
+
         for res in results:
             if res.boxes is None:
                 continue
-            for box in res.boxes:
+            kpts_obj = res.keypoints
+            for i, box in enumerate(res.boxes):
                 x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
                 conf = float(box.conf[0])
                 person_count += 1
-                # Gruener Rahmen (BGR: 34, 197, 94 -> 94, 197, 34)
+
+                # Strichmodell (Arme & Koerper mit Gelenkpunkten) zeichnen
+                if kpts_obj is not None and kpts_obj.xy is not None and i < len(kpts_obj.xy):
+                    kpts_xy = kpts_obj.xy[i].cpu().numpy()
+                    kpts_conf = (
+                        kpts_obj.conf[i].cpu().numpy()
+                        if kpts_obj.conf is not None
+                        else np.ones(len(kpts_xy), dtype=np.float32)
+                    )
+                    self._draw_pose_skeleton(frame, kpts_xy, kpts_conf)
+
+                # Passendes Gesicht innerhalb des Personen-Rahmens suchen
+                matched_face = None
+                for f in faces:
+                    fx1, fy1, fx2, fy2 = f["box"]
+                    fcx = (fx1 + fx2) // 2
+                    fcy = (fy1 + fy2) // 2
+                    if x1 <= fcx <= x2 and y1 <= fcy <= y2:
+                        matched_face = f
+                        break
+
+                # Gruener Rahmen um Person
                 cv2.rectangle(frame, (x1, y1), (x2, y2), (94, 197, 34), 3)
+
+                label = f"Person {person_count} ({conf:.0%})"
+                if matched_face is not None:
+                    label += (
+                        f" | {matched_face['emotion']} ({matched_face['emotion_conf']:.0%})"
+                        f" | ~{matched_face['age_est']} J."
+                    )
+
                 cv2.putText(
                     frame,
-                    f"Person {conf:.0%}",
+                    label,
                     (x1, max(22, y1 - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.6,
+                    0.55,
                     (94, 197, 34),
                     2,
                 )
 
-        # 2. Hand-Tracking (MediaPipe)
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                persons_info.append(
+                    {
+                        "id": person_count,
+                        "confidence": round(conf, 2),
+                        "emotion": matched_face["emotion"] if matched_face else None,
+                        "emotion_conf": matched_face["emotion_conf"] if matched_face else None,
+                        "age_est": matched_face["age_est"] if matched_face else None,
+                        "age_range": matched_face["age_range"] if matched_face else None,
+                    }
+                )
+
+        # Gesichter direkt mit kleinem Rahmen & Info anzeigen (auch falls Person nah an Kamera)
+        for f in faces:
+            fx1, fy1, fx2, fy2 = f["box"]
+            cv2.rectangle(frame, (fx1, fy1), (fx2, fy2), (245, 190, 60), 2)
+            face_lbl = f"{f['emotion']} | ~{f['age_est']} J. ({f['age_range']})"
+            cv2.putText(
+                frame,
+                face_lbl,
+                (fx1, min(h - 8, fy2 + 18)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.48,
+                (245, 190, 60),
+                1,
+            )
+
+        # 3. Hand-Tracking (MediaPipe 21 Fingerpunkte)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         hand_result = self._hand_landmarker.detect(mp_image)
 
@@ -296,7 +391,6 @@ class TheftDetector:
             grab_score = compute_grab_score(landmarks)
             best_grab = max(best_grab, grab_score)
 
-            # Pruefe Parameter 1: Handposition in Schutzzone
             key_indices = (0, 4, 8, 9, 12)
             hand_in_zone = any(
                 zx1 <= landmarks[i].x <= zx2 and zy1 <= landmarks[i].y <= zy2
@@ -310,14 +404,12 @@ class TheftDetector:
                 (0, 200, 255) if hand_in_zone else (255, 220, 0)
             )
 
-            # Zeichne Hand-Skelett
             px_pts = [(int(lm.x * w), int(lm.y * h)) for lm in landmarks]
             for a, b in HAND_CONNECTIONS:
                 cv2.line(frame, px_pts[a], px_pts[b], hand_color, 2)
             for pt in px_pts:
                 cv2.circle(frame, pt, 3, hand_color, -1)
 
-            # Greif-Label an Handgelenk
             wx, wy = px_pts[0]
             cv2.putText(
                 frame,
@@ -329,7 +421,7 @@ class TheftDetector:
                 2,
             )
 
-        # 3. Parameter 3: Verweildauer & Alarm-Logik
+        # 4. Parameter 3: Verweildauer & Alarm-Logik
         now = time.time()
         condition_met = any_in_zone and (best_grab >= grab_threshold)
 
@@ -353,11 +445,12 @@ class TheftDetector:
             alarm_now = self._alarm_active
             dwell_now = self._dwell_elapsed
             self._person_count = person_count
+            self._persons_info = persons_info
             self._hands_detected = hands_detected
             self._in_zone = any_in_zone
             self._grab_score = best_grab
 
-        # Schutzzone auf Frame zeichnen
+        # Schutzzone zeichnen
         rx1, ry1, rx2, ry2 = int(zx1 * w), int(zy1 * h), int(zx2 * w), int(zy2 * h)
         zone_color = (0, 0, 255) if alarm_now else ((0, 180, 255) if any_in_zone else (246, 130, 59))
         cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), zone_color, 2)
@@ -371,7 +464,6 @@ class TheftDetector:
             2,
         )
 
-        # Verweildauer-Fortschrittsbalken ueber der Schutzzone
         if dwell_now > 0.0:
             ratio = min(1.0, dwell_now / max(0.1, dwell_target))
             bar_w = max(60, rx2 - rx1)
@@ -449,6 +541,5 @@ class TheftDetector:
                     inst_fps = 1.0 / dt
                     self._fps = round(0.85 * self._fps + 0.15 * inst_fps, 1)
 
-            # Sanfte Begrenzung auf ~20 FPS im Demo-Modus
             if self._cap is None:
                 time.sleep(0.04)

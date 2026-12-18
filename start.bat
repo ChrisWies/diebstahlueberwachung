@@ -72,7 +72,7 @@ if errorlevel 1 (
 
 :check_packages
 echo [3/4] Pruefe benoetigte Pakete...
-".venv312\Scripts\python.exe" -c "import fastapi, uvicorn, cv2, mediapipe, ultralytics" >nul 2>&1
+".venv312\Scripts\python.exe" -c "import fastapi, uvicorn, cv2, mediapipe, ultralytics, onnxruntime" >nul 2>&1
 if not errorlevel 1 goto start_server
 
 echo Installiere Pakete aus requirements.txt - dies kann beim ersten Start einige Minuten dauern...
