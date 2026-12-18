@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableDelayedExpansion
+setlocal
 cd /d "%~dp0"
 
 echo ============================================
@@ -7,11 +7,9 @@ echo   Diebstahlueberwachung - Auto-Starter
 echo ============================================
 echo.
 
-REM 1. Pruefe ob .venv312 bereits existiert und funktioniert
 if exist ".venv312\Scripts\python.exe" goto check_packages
 
-REM 2. Suche kompatibles Python (3.12, 3.11, 3.10 oder 3.13 - NICHT 3.14t)
-echo [1/4] Suche kompatible Python-Version (3.10 - 3.13)...
+echo [1/4] Suche kompatible Python-Version 3.10 bis 3.13...
 set "PY_CMD="
 
 where py >nul 2>&1
@@ -38,8 +36,7 @@ python -c "import sys; assert (3,10) <= sys.version_info[:2] <= (3,13)" >nul 2>&
 if not errorlevel 1 set "PY_CMD=python"
 if defined PY_CMD goto create_venv
 
-REM 3. Kein kompatibles Python gefunden -> versuche Installation via winget
-echo Kein Python 3.10 - 3.13 gefunden. OpenCV/MediaPipe benoetigen Python 3.12.
+echo Kein Python 3.10 bis 3.13 gefunden. OpenCV/MediaPipe benoetigen Python 3.12.
 where winget >nul 2>&1
 if errorlevel 1 goto no_python
 
@@ -76,7 +73,7 @@ if errorlevel 1 (
 :check_packages
 echo [3/4] Pruefe benoetigte Pakete...
 ".venv312\Scripts\python.exe" -c "import fastapi, uvicorn, cv2, mediapipe, ultralytics" >nul 2>&1
-if not errorlevel 1 goto find_port
+if not errorlevel 1 goto start_server
 
 echo Installiere Pakete aus requirements.txt - dies kann beim ersten Start einige Minuten dauern...
 ".venv312\Scripts\python.exe" -m pip install --upgrade pip
@@ -88,20 +85,9 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:find_port
-echo [4/4] Suche freien Port...
-set "FREE_PORT="
-for /f "delims=" %%P in ('".venv312\Scripts\python.exe" -c "import socket; ports=range(8000,8100); p=next((x for x in ports if socket.socket().connect_ex(('127.0.0.1',x))!=0), 0); print(p)"') do set "FREE_PORT=%%P"
-
-if not defined FREE_PORT set "FREE_PORT=8000"
-if "%FREE_PORT%"=="0" (
-    for /f "delims=" %%P in ('".venv312\Scripts\python.exe" -c "import socket; s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1]); s.close()"') do set "FREE_PORT=%%P"
-)
-
-echo Freier Port gefunden: %FREE_PORT%
-echo Starte Diebstahlueberwachung auf http://127.0.0.1:%FREE_PORT% ...
-start "" http://127.0.0.1:%FREE_PORT%
-".venv312\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port %FREE_PORT%
+:start_server
+echo [4/4] Suche freien Port und starte Server...
+".venv312\Scripts\python.exe" run_server.py
 
 echo.
 echo Server wurde beendet.
