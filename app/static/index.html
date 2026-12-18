@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Diebstahlüberwachung – Live Prototyp</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .header {
+      max-width: 1360px;
+      margin: 0 auto 18px auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-group h1 {
+      font-size: 1.45rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .title-group p {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 3px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .badge {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      background: #1e293b;
+      border: 1px solid var(--panel-border);
+    }
+
+    .badge.ok { background: rgba(34, 197, 94, 0.16); color: #4ade80; border-color: rgba(34, 197, 94, 0.4); }
+    .badge.alarm { background: rgba(239, 68, 68, 0.25); color: #fca5a5; border-color: var(--red); animation: pulse 0.8s infinite; }
+    .badge.warn { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.55; }
+    }
+
+    .layout {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .video-wrap {
+      position: relative;
+      width: 100%;
+      background: #020617;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid var(--panel-border);
+      user-select: none;
+    }
+
+    .video-wrap.alarm-border {
+      border-color: var(--red);
+      box-shadow: 0 0 28px rgba(239, 68, 68, 0.45);
+    }
+
+    .video-wrap img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .video-overlay {
+      position: absolute;
+      inset: 0;
+      cursor: crosshair;
+    }
+
+    .alarm-banner {
+      display: none;
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(220, 38, 38, 0.92);
+      color: #fff;
+      font-weight: 800;
+      font-size: 1.05rem;
+      padding: 8px 20px;
+      border-radius: 999px;
+      letter-spacing: 0.05em;
+      pointer-events: none;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .alarm-banner.active { display: block; }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    @media (max-width: 640px) {
+      .stats-row { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .stat-box {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .stat-label { font-size: 0.75rem; color: var(--muted); }
+    .stat-value { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+
+    .section-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .param-card {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+
+    .param-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .param-desc {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+      line-height: 1.35;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--blue);
+      cursor: pointer;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+      border: 1px solid var(--panel-border);
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green);
+      transition: width 0.08s linear, background-color 0.15s ease;
+    }
+
+    .btn {
+      background: #334155;
+      color: var(--text);
+      border: 1px solid #475569;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: #475569; }
+    .btn.primary { background: var(--blue); border-color: #2563eb; }
+    .btn.primary:hover { background: #2563eb; }
+    .btn.danger { background: rgba(239, 68, 68, 0.2); border-color: var(--red); color: #fca5a5; }
+
+    .camera-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    select, input[type="text"] {
+      flex: 1;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.86rem;
+    }
+
+    .alerts-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    .alert-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+    }
+
+    .alert-item img {
+      width: 64px;
+      height: 40px;
+      object-fit: cover;
+      border-radius: 5px;
+      border: 1px solid var(--panel-border);
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: #334155;
+      color: #cbd5e1;
+    }
+    .pill.yes { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+    .pill.no { background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-group">
+      <h1>
+        <span>Diebstahlüberwachung</span>
+        <span id="statusBadge" class="badge ok">INITIALISIERE...</span>
+      </h1>
+      <p>Personenerkennung (grüner Rahmen) + Hand-Tracking + 3-Parameter-Greiferkennung</p>
+    </div>
+    <div class="header-actions">
+      <button id="soundToggleBtn" class="btn">Ton: AN</button>
+      <button id="testAlarmBtn" class="btn danger">Test-Alarm</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- Linke Spalte: Live-Kamerabild -->
+    <div class="card">
+      <div class="section-title">
+        <span>Live-Kamerabild</span>
+        <span style="font-size:0.78rem; color:var(--muted); font-weight:400;">
+          Tipp: Mit der Maus direkt auf dem Bild eine neue Schutzzone aufziehen
+        </span>
+      </div>
+
+      <div id="videoWrap" class="video-wrap">
+        <img id="videoFeed" src="/video_feed" alt="Live-Kamerabild" />
+        <canvas id="roiCanvas" class="video-overlay"></canvas>
+        <div id="alarmBanner" class="alarm-banner">ALARM: GREIFBEWEGUNG ERKANNT!</div>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-box">
+          <div class="stat-label">Personen (Grüner Rahmen)</div>
+          <div id="statPersons" class="stat-value">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Hände erkannt</div>
+          <div id="statHands" class="stat-value">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Framerate</div>
+          <div id="statFps" class="stat-value">0 FPS</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Kamera</div>
+          <div id="statCam" class="stat-value" style="font-size:0.9rem;">–</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rechte Spalte: 3 Parameter & Alarme -->
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <div class="card">
+        <div class="section-title">
+          <span>Die 3 Alarm-Parameter</span>
+        </div>
+
+        <!-- Parameter 1: Handposition -->
+        <div class="param-card">
+          <div class="param-header">
+            <span>1. Handposition (Schutzzone)</span>
+            <span id="inZonePill" class="pill no">Außerhalb</span>
+          </div>
+          <div class="param-desc">
+            Ziehe mit der linken Maustaste ein Rechteck auf dem Live-Bild auf, um den überwachten Bereich festzulegen.
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span id="zoneCoords" style="font-size:0.78rem; color:var(--muted);">Zone: 30% – 70%</span>
+            <button id="resetZoneBtn" class="btn">Zone zurücksetzen</button>
+          </div>
+        </div>
+
+        <!-- Parameter 2: Greifgeste -->
+        <div class="param-card">
+          <div class="param-header">
+            <span>2. Greifgeste (Schwellenwert)</span>
+            <span id="grabValLabel">0.45</span>
+          </div>
+          <div class="param-desc">
+            Misst, ob sich Daumen und Finger schließen (Greifen). Niedriger = löst leichter aus.
+          </div>
+          <input id="grabSlider" type="range" min="0.15" max="0.85" step="0.05" value="0.45" />
+          <div style="display:flex; justify-content:space-between; font-size:0.76rem; color:var(--muted); margin-top:6px;">
+            <span>Aktueller Greif-Score</span>
+            <span id="grabScoreLabel">0.00</span>
+          </div>
+          <div class="progress-track">
+            <div id="grabBar" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <!-- Parameter 3: Verweildauer -->
+        <div class="param-card" style="margin-bottom:0;">
+          <div class="param-header">
+            <span>3. Verweildauer</span>
+            <span id="dwellValLabel">0.8 s</span>
+          </div>
+          <div class="param-desc">
+            Wie lange Handposition + Greifgeste aktiv sein müssen, bis der Alarm auslöst.
+          </div>
+          <input id="dwellSlider" type="range" min="0.2" max="5.0" step="0.1" value="0.8" />
+          <div style="display:flex; justify-content:space-between; font-size:0.76rem; color:var(--muted); margin-top:6px;">
+            <span>Verweildauer-Timer</span>
+            <span id="dwellProgressLabel">0.0 s / 0.8 s</span>
+          </div>
+          <div class="progress-track">
+            <div id="dwellBar" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kamera-Quelle -->
+      <div class="card">
+        <div class="section-title"><span>Kamera-Quelle</span></div>
+        <div class="camera-row">
+          <select id="cameraSelect">
+            <option value="0">Webcam 0 (Standard)</option>
+            <option value="1">Webcam 1 (Externe USB)</option>
+            <option value="demo">Demo-Modus (Testbild)</option>
+          </select>
+          <button id="applyCamBtn" class="btn primary">Wechseln</button>
+        </div>
+      </div>
+
+      <!-- Letzte Alarme -->
+      <div class="card">
+        <div class="section-title">
+          <span>Letzte Alarme</span>
+          <span id="alertCount" style="font-size:0.8rem; color:var(--muted);">0</span>
+        </div>
+        <div id="alertsList" class="alerts-list">
+          <div style="color:var(--muted); font-size:0.84rem;">Noch keine Alarme ausgelöst.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const statusBadge = document.getElementById("statusBadge");
+    const videoWrap = document.getElementById("videoWrap");
+    const alarmBanner = document.getElementById("alarmBanner");
+    const statPersons = document.getElementById("statPersons");
+    const statHands = document.getElementById("statHands");
+    const statFps = document.getElementById("statFps");
+    const statCam = document.getElementById("statCam");
+    const inZonePill = document.getElementById("inZonePill");
+    const zoneCoords = document.getElementById("zoneCoords");
+    const grabSlider = document.getElementById("grabSlider");
+    const grabValLabel = document.getElementById("grabValLabel");
+    const grabScoreLabel = document.getElementById("grabScoreLabel");
+    const grabBar = document.getElementById("grabBar");
+    const dwellSlider = document.getElementById("dwellSlider");
+    const dwellValLabel = document.getElementById("dwellValLabel");
+    const dwellProgressLabel = document.getElementById("dwellProgressLabel");
+    const dwellBar = document.getElementById("dwellBar");
+    const cameraSelect = document.getElementById("cameraSelect");
+    const alertsList = document.getElementById("alertsList");
+    const alertCount = document.getElementById("alertCount");
+    const soundToggleBtn = document.getElementById("soundToggleBtn");
+    const testAlarmBtn = document.getElementById("testAlarmBtn");
+    const resetZoneBtn = document.getElementById("resetZoneBtn");
+    const applyCamBtn = document.getElementById("applyCamBtn");
+
+    let soundEnabled = true;
+    let lastBeepTime = 0;
+    let audioCtx = null;
+
+    function playBeep() {
+      if (!soundEnabled) return;
+      const now = Date.now();
+      if (now - lastBeepTime < 900) return;
+      lastBeepTime = now;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.18);
+      } catch (e) {}
+    }
+
+    soundToggleBtn.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      soundToggleBtn.textContent = soundEnabled ? "Ton: AN" : "Ton: AUS";
+    });
+
+    async function updateConfig(payload) {
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
+
+    grabSlider.addEventListener("input", () => {
+      grabValLabel.textContent = Number(grabSlider.value).toFixed(2);
+    });
+    grabSlider.addEventListener("change", () => {
+      updateConfig({ grab_threshold: parseFloat(grabSlider.value) });
+    });
+
+    dwellSlider.addEventListener("input", () => {
+      dwellValLabel.textContent = Number(dwellSlider.value).toFixed(1) + " s";
+    });
+    dwellSlider.addEventListener("change", () => {
+      updateConfig({ dwell_seconds: parseFloat(dwellSlider.value) });
+    });
+
+    resetZoneBtn.addEventListener("click", () => {
+      updateConfig({ zone: [0.30, 0.25, 0.70, 0.75] });
+    });
+
+    applyCamBtn.addEventListener("click", () => {
+      updateConfig({ camera_source: cameraSelect.value });
+    });
+
+    testAlarmBtn.addEventListener("click", async () => {
+      await fetch("/api/test_alarm", { method: "POST" });
+      playBeep();
+    });
+
+    // Maus-Auswahl für Schutzzone auf dem Canvas
+    const roiCanvas = document.getElementById("roiCanvas");
+    const ctx = roiCanvas.getContext("2d");
+    let dragging = false;
+    let startX = 0, startY = 0, curX = 0, curY = 0;
+
+    function syncCanvasSize() {
+      const rect = roiCanvas.getBoundingClientRect();
+      if (roiCanvas.width !== rect.width || roiCanvas.height !== rect.height) {
+        roiCanvas.width = rect.width;
+        roiCanvas.height = rect.height;
+      }
+    }
+
+    roiCanvas.addEventListener("mousedown", (e) => {
+      syncCanvasSize();
+      const rect = roiCanvas.getBoundingClientRect();
+      startX = e.clientX - rect.left;
+      startY = e.clientY - rect.top;
+      curX = startX;
+      curY = startY;
+      dragging = true;
+    });
+
+    roiCanvas.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const rect = roiCanvas.getBoundingClientRect();
+      curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      ctx.clearRect(0, 0, roiCanvas.width, roiCanvas.height);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(
+        Math.min(startX, curX),
+        Math.min(startY, curY),
+        Math.abs(curX - startX),
+        Math.abs(curY - startY)
+      );
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      ctx.clearRect(0, 0, roiCanvas.width, roiCanvas.height);
+      const w = roiCanvas.width || 1;
+      const h = roiCanvas.height || 1;
+      if (Math.abs(curX - startX) < 15 || Math.abs(curY - startY) < 15) return;
+      const x1 = Math.min(startX, curX) / w;
+      const y1 = Math.min(startY, curY) / h;
+      const x2 = Math.max(startX, curX) / w;
+      const y2 = Math.max(startY, curY) / h;
+      updateConfig({ zone: [x1, y1, x2, y2] });
+    });
+
+    let lastAlertCount = -1;
+
+    async function pollStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+
+        statPersons.textContent = data.person_count;
+        statHands.textContent = data.hands_detected;
+        statFps.textContent = data.fps.toFixed(1) + " FPS";
+        statCam.textContent = data.camera_status;
+
+        if (data.alarm_active) {
+          statusBadge.textContent = "ALARM!";
+          statusBadge.className = "badge alarm";
+          videoWrap.classList.add("alarm-border");
+          alarmBanner.classList.add("active");
+          playBeep();
+        } else if (data.camera_status === "Demo-Modus") {
+          statusBadge.textContent = "DEMO-MODUS";
+          statusBadge.className = "badge warn";
+          videoWrap.classList.remove("alarm-border");
+          alarmBanner.classList.remove("active");
+        } else {
+          statusBadge.textContent = "ÜBERWACHUNG AKTIV";
+          statusBadge.className = "badge ok";
+          videoWrap.classList.remove("alarm-border");
+          alarmBanner.classList.remove("active");
+        }
+
+        if (data.in_zone) {
+          inZonePill.textContent = "In Schutzzone";
+          inZonePill.className = "pill yes";
+        } else {
+          inZonePill.textContent = "Außerhalb";
+          inZonePill.className = "pill no";
+        }
+
+        const z = data.config.zone;
+        zoneCoords.textContent = `Zone: X ${Math.round(z[0]*100)}%–${Math.round(z[2]*100)}%, Y ${Math.round(z[1]*100)}%–${Math.round(z[3]*100)}%`;
+
+        grabScoreLabel.textContent = data.grab_score.toFixed(2);
+        const grabPct = Math.min(100, Math.round(data.grab_score * 100));
+        grabBar.style.width = grabPct + "%";
+        grabBar.style.backgroundColor = data.grab_score >= data.config.grab_threshold ? "var(--amber)" : "var(--green)";
+
+        const dwellPct = data.dwell_target > 0 ? Math.min(100, Math.round((data.dwell_elapsed / data.dwell_target) * 100)) : 0;
+        dwellProgressLabel.textContent = `${data.dwell_elapsed.toFixed(1)} s / ${data.dwell_target.toFixed(1)} s`;
+        dwellBar.style.width = dwellPct + "%";
+        dwellBar.style.backgroundColor = dwellPct >= 100 ? "var(--red)" : (dwellPct > 0 ? "var(--amber)" : "var(--green)");
+
+        if (data.recent_alerts.length !== lastAlertCount) {
+          lastAlertCount = data.recent_alerts.length;
+          alertCount.textContent = String(lastAlertCount);
+          if (lastAlertCount === 0) {
+            alertsList.innerHTML = '<div style="color:var(--muted); font-size:0.84rem;">Noch keine Alarme ausgelöst.</div>';
+          } else {
+            alertsList.innerHTML = data.recent_alerts.map(a => `
+              <div class="alert-item">
+                <div>
+                  <div style="font-weight:700; color:#fca5a5;">${a.reason}</div>
+                  <div style="color:var(--muted); font-size:0.75rem;">${a.timestamp}</div>
+                </div>
+                ${a.image_url ? `<a href="${a.image_url}" target="_blank"><img src="${a.image_url}" alt="Alarm"/></a>` : ""}
+              </div>
+            `).join("");
+          }
+        }
+      } catch (err) {}
+    }
+
+    setInterval(pollStatus, 200);
+    pollStatus();
+  </script>
+</body>
+</html>
